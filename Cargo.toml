@@ -1,0 +1,22 @@
+[package]
+name = "plasma_rack"
+version = "0.1.0"
+edition = "2021"
+authors = ["PlasmaRack Team"]
+description = "Open-Source High-Voltage Xenon Gas Discharge Physical Emulation VST3"
+license = "MIT OR Apache-2.0"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", default-features = false, features = ["assert_process_allocs", "vst3"] }
+nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug.git" }
+fastrand = "2.1"
+atomic_float = "1.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+
