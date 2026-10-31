@@ -1,19 +1,27 @@
 pub mod arc;
 pub mod artifacts;
 pub mod breakdown;
+pub mod clean_gate;
 pub mod constants;
 pub mod engine;
 pub mod harmonics;
 pub mod lookup_tables;
 pub mod noise;
 pub mod oversampling;
+pub mod oversaturate;
+pub mod sustain;
 pub mod tone_stack;
 pub mod townsend;
+pub mod tremolo;
 pub mod streamer;
 pub mod voltage_mapper;
 
+pub use clean_gate::CleanGateCircuit;
 pub use constants::xenon;
 pub use engine::{DischargeState, EngineParams, PlasmaDiagnostics, PlasmaPhysicsEngine, PreparedEngineParams};
 pub use lookup_tables::PhysicsLookupTables;
 pub use oversampling::{ChannelOversampler, OversamplingFactor};
+pub use oversaturate::OversaturateStage;
+pub use sustain::SustainCompressor;
 pub use tone_stack::ToneStack;
+pub use tremolo::PlasmaTremolo;

@@ -12,8 +12,8 @@ use crate::params::PlasmaRackParams;
 use crate::telemetry::SharedTelemetry;
 use ui::render_plasma_rack_editor;
 
-pub const GUI_WIDTH: u32 = 860;
-pub const GUI_HEIGHT: u32 = 350;
+pub const GUI_WIDTH: u32 = 900;
+pub const GUI_HEIGHT: u32 = 370;
 
 /// Creates the complete egui editor interface for Plasma Rack.
 pub fn create_editor(

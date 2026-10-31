@@ -1,12 +1,16 @@
 use plasma_rack::dsp::arc::{ArcConductanceDynamics, ArcState};
+use plasma_rack::dsp::clean_gate::CleanGateCircuit;
 use plasma_rack::dsp::constants::xenon::*;
 use plasma_rack::dsp::engine::{DischargeState, EngineParams, PlasmaPhysicsEngine};
 use plasma_rack::dsp::harmonics::HarmonicGenerator;
 use plasma_rack::dsp::lookup_tables::PhysicsLookupTables;
 use plasma_rack::dsp::noise::PlasmaNoiseSynthesizer;
 use plasma_rack::dsp::oversampling::{ChannelOversampler, OversamplingFactor};
+use plasma_rack::dsp::oversaturate::OversaturateStage;
+use plasma_rack::dsp::sustain::SustainCompressor;
 use plasma_rack::dsp::tone_stack::ToneStack;
 use plasma_rack::dsp::townsend::{TownsendSimulator, TownsendState};
+use plasma_rack::dsp::tremolo::PlasmaTremolo;
 use plasma_rack::dsp::voltage_mapper::VoltageMapper;
 
 #[test]
@@ -217,5 +221,83 @@ fn test_full_physics_engine_end_to_end() {
         DischargeState::Idle,
         "Discharge must quench back to Idle after input goes silent"
     );
+}
 
+#[test]
+fn test_sustain_compressor_dynamics() {
+    let mut comp = SustainCompressor::new(44100.0);
+
+    // Bypass mode returns exact sample
+    let sample = 0.05;
+    assert_eq!(comp.process(sample, false, 0.5), sample);
+
+    // Enabled mode provides optical lift to small decaying signals
+    for _ in 0..500 {
+        comp.process(0.04, true, 0.5);
+    }
+    let amplified = comp.process(0.04, true, 0.5);
+    assert!(amplified > 0.04, "Sustain compressor must lift low-level decaying signal");
+    assert!(!amplified.is_nan());
+}
+
+#[test]
+fn test_oversaturate_rectifier() {
+    let mut stage = OversaturateStage::new(44100.0);
+
+    // Bypassed returns exact sample
+    assert_eq!(stage.process(0.5, false, 0.5), 0.5);
+
+    // Engaged produces octave-up harmonic rectification
+    for _ in 0..500 {
+        let out = stage.process(0.5, true, 0.8);
+        assert!(!out.is_nan());
+        assert!(!out.is_infinite());
+    }
+}
+
+#[test]
+fn test_plasma_tremolo_audio_rate() {
+    let mut trem = PlasmaTremolo::new(44100.0);
+
+    // Bypassed returns unity
+    assert_eq!(trem.process_sample(0.5, false, 4.0, 0.5, false), (1.0, 1.0));
+
+    // Audio-rate ring modulation at 1500 Hz
+    let mut min_wet = 1.0f32;
+    let mut max_wet = 0.0f32;
+    for _ in 0..1000 {
+        let (wet, dry) = trem.process_sample(0.5, true, 1500.0, 0.8, false);
+        assert!(!wet.is_nan());
+        assert!(!dry.is_nan());
+        min_wet = min_wet.min(wet);
+        max_wet = max_wet.max(wet);
+    }
+    assert!(max_wet > min_wet);
+
+    // Anti-phase modulation (negative depth)
+    let (wet_inv, dry_inv) = trem.process_sample(0.5, true, 4.0, -1.0, false);
+    // At extreme negative depth, wet + dry should sum towards ~1.0
+    assert!((wet_inv + dry_inv - 1.0).abs() < 0.2);
+}
+
+#[test]
+fn test_clean_gate_circuit() {
+    let mut gate = CleanGateCircuit::new(44100.0);
+
+    // Bypassed allows dry through
+    assert_eq!(gate.process(0.7, false, false, 0.0), 0.7);
+
+    // Quenched plasma: gates clean signal to 0
+    for _ in 0..1000 {
+        gate.process(0.7, true, false, 0.0);
+    }
+    let gated = gate.process(0.7, true, false, 0.0);
+    assert!(gated < 0.01, "Clean gate must attenuate signal when plasma is extinguished");
+
+    // Active plasma: allows clean signal through
+    for _ in 0..500 {
+        gate.process(0.7, true, true, 0.8);
+    }
+    let unmuted = gate.process(0.7, true, true, 0.8);
+    assert!(unmuted > 0.4, "Clean gate must pass signal when plasma is active");
 }

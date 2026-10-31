@@ -1,27 +1,22 @@
-//! # PlasmaRack-rs
-//! Open-Source Physical Emulation VST3 Plugin of the Gamechanger Audio Plasma Rack / Pedal.
+//! Plasma Rack Physical VST3 / CLAP plugin implementation.
 //!
-//! Simulates high-voltage xenon gas electrical discharge physics:
-//! - Townsend avalanche ionization
-//! - Raether-Meek streamer propagation
-//! - Hybrid Mayr-Cassie arc column dynamics
-//! - Kinetic ionization/excitation harmonic synthesis
-//! - Multi-source plasma noise (shot noise, 1/f flicker noise, micro-arcs)
-//! - Acoustic & convective tube instabilities
-//! - Multi-factor anti-aliasing oversampling (up to 8x)
-//! - 1U Rackmount GUI with live procedural plasma arc discharge visualization
+//! Full physical emulation of the Gamechanger Audio Plasma Rack 1U hardware unit,
+//! including xenon gas discharge simulation, optical sustain compression, oversaturate
+//! rectifier octave-up, audio-rate tremolo / ring mod, clean gating, and 3-band Baxandall EQ.
+
+use nih_plug::prelude::*;
+use nih_plug_egui::EguiState;
+use std::num::NonZeroU32;
+use std::sync::Arc;
 
 pub mod dsp;
 pub mod editor;
 pub mod params;
 pub mod telemetry;
 
-use nih_plug::prelude::*;
-use nih_plug_egui::EguiState;
-use std::sync::Arc;
-
 use dsp::{
-    ChannelOversampler, EngineParams, OversamplingFactor, PhysicsLookupTables, PlasmaPhysicsEngine,
+    ChannelOversampler, CleanGateCircuit, DischargeState, EngineParams, OversamplingFactor,
+    OversaturateStage, PhysicsLookupTables, PlasmaPhysicsEngine, PlasmaTremolo, SustainCompressor,
     ToneStack,
 };
 use editor::{create_editor, GUI_HEIGHT, GUI_WIDTH};
@@ -32,14 +27,17 @@ pub struct PlasmaRack {
     params: Arc<PlasmaRackParams>,
     telemetry: SharedTelemetry,
     egui_state: Arc<EguiState>,
-
-    // Pre-computed xenon discharge lookup tables
     lookup_tables: PhysicsLookupTables,
 
-    // Dual-channel DSP engines for True-Stereo processing
+    // Dual-channel processing for true stereo
     physics_engines: [PlasmaPhysicsEngine; 2],
     oversamplers: [ChannelOversampler; 2],
-    tone_stacks: [ToneStack; 2],
+    wet_tone_stacks: [ToneStack; 2],
+    dry_tone_stacks: [ToneStack; 2],
+    sustain_compressors: [SustainCompressor; 2],
+    oversaturate_stages: [OversaturateStage; 2],
+    tremolos: [PlasmaTremolo; 2],
+    clean_gates: [CleanGateCircuit; 2],
 
     sample_rate: f32,
     current_latency: u32,
@@ -64,7 +62,24 @@ impl Default for PlasmaRack {
                 ChannelOversampler::new(OversamplingFactor::X1),
                 ChannelOversampler::new(OversamplingFactor::X1),
             ],
-            tone_stacks: [ToneStack::new(), ToneStack::new()],
+            wet_tone_stacks: [ToneStack::new(), ToneStack::new()],
+            dry_tone_stacks: [ToneStack::new(), ToneStack::new()],
+            sustain_compressors: [
+                SustainCompressor::new(44100.0),
+                SustainCompressor::new(44100.0),
+            ],
+            oversaturate_stages: [
+                OversaturateStage::new(44100.0),
+                OversaturateStage::new(44100.0),
+            ],
+            tremolos: [
+                PlasmaTremolo::new(44100.0),
+                PlasmaTremolo::new(44100.0),
+            ],
+            clean_gates: [
+                CleanGateCircuit::new(44100.0),
+                CleanGateCircuit::new(44100.0),
+            ],
             sample_rate: 44100.0,
             current_latency: 0,
         }
@@ -131,6 +146,18 @@ impl Plugin for PlasmaRack {
         for engine in &mut self.physics_engines {
             engine.prepare(effective_rate);
         }
+        for comp in &mut self.sustain_compressors {
+            comp.prepare(self.sample_rate);
+        }
+        for oversat in &mut self.oversaturate_stages {
+            oversat.prepare(self.sample_rate);
+        }
+        for trem in &mut self.tremolos {
+            trem.prepare(self.sample_rate);
+        }
+        for gate in &mut self.clean_gates {
+            gate.prepare(self.sample_rate);
+        }
 
         self.current_latency = self.oversamplers[0].latency_samples();
         context.set_latency_samples(self.current_latency);
@@ -145,8 +172,23 @@ impl Plugin for PlasmaRack {
         for oversampler in &mut self.oversamplers {
             oversampler.reset();
         }
-        for eq in &mut self.tone_stacks {
+        for eq in &mut self.wet_tone_stacks {
             eq.reset();
+        }
+        for eq in &mut self.dry_tone_stacks {
+            eq.reset();
+        }
+        for comp in &mut self.sustain_compressors {
+            comp.reset();
+        }
+        for oversat in &mut self.oversaturate_stages {
+            oversat.reset();
+        }
+        for trem in &mut self.tremolos {
+            trem.reset();
+        }
+        for gate in &mut self.clean_gates {
+            gate.reset();
         }
     }
 
@@ -181,16 +223,21 @@ impl Plugin for PlasmaRack {
             context.set_latency_samples(self.current_latency);
         }
 
-        // Update Tone Stack equalizers
+        // Update Baxandall 3-Band EQs
         let eq_low = self.params.eq_low.value();
         let eq_mid = self.params.eq_mid.value();
         let eq_high = self.params.eq_high.value();
-        for eq in &mut self.tone_stacks {
+        for eq in &mut self.wet_tone_stacks {
+            eq.update(self.sample_rate, eq_low, eq_mid, eq_high);
+        }
+        for eq in &mut self.dry_tone_stacks {
             eq.update(self.sample_rate, eq_low, eq_mid, eq_high);
         }
 
+        // Prepare physical engine parameters
+        let voltage_val = self.params.voltage.value();
         let engine_params = EngineParams {
-            plasma_voltage: self.params.voltage.value(),
+            plasma_voltage: voltage_val,
             pressure_torr: self.params.pressure.value(),
             gap_distance_mm: self.params.gap_distance.value(),
             harmonic_emphasis_db: self.params.harmonic_emphasis.value(),
@@ -200,40 +247,101 @@ impl Plugin for PlasmaRack {
         };
         let prep_params = engine_params.prepare();
 
+        // Hardware features & routing
+        let pad_gain = if self.params.pad.value() { 0.1 } else { 1.0 }; // -20 dB
+        let input_preamp_gain =
+            10.0f32.powf(self.params.input_gain.value() / 20.0) * pad_gain;
+        let sustain_enabled = self.params.sustain.value();
+        let oversaturate_enabled = self.params.oversaturate.value();
+        let clean_gate_enabled = self.params.clean_gate.value();
+        let tremolo_enabled = self.params.tremolo.value();
+        let tremolo_rate = self.params.tremolo_rate.value();
+        let tremolo_depth = self.params.tremolo_depth.value();
+        let tremolo_dynamic = self.params.tremolo_dynamic.value();
+        let clean_eq_enabled = self.params.clean_eq.value();
+        let clean_dirty_blend = self.params.clean_dirty_blend.value();
+
         let wet_mix = self.params.wet_dry.value();
         let dry_mix = 1.0 - wet_mix;
         let master_gain = 10.0f32.powf(self.params.output_gain.value() / 20.0);
         let true_stereo = self.params.true_stereo.value();
 
         let mut block_peak = 0.0f32;
-
         let num_samples = buffer.samples();
 
         // Process audio channel by channel
         for ch in 0..num_channels {
-            let engine_idx = if true_stereo { ch.min(1) } else { 0 };
+            let ch_idx = if true_stereo { ch.min(1) } else { 0 };
 
-            // We need split references to engine, oversampler and eq
-            let engine = &mut self.physics_engines[engine_idx];
+            let engine = &mut self.physics_engines[ch_idx];
             let oversampler = &mut self.oversamplers[ch.min(1)];
-            let eq = &mut self.tone_stacks[ch.min(1)];
+            let wet_eq = &mut self.wet_tone_stacks[ch.min(1)];
+            let dry_eq = &mut self.dry_tone_stacks[ch.min(1)];
+            let sustain = &mut self.sustain_compressors[ch_idx];
+            let oversaturate = &mut self.oversaturate_stages[ch_idx];
+            let tremolo = &mut self.tremolos[ch_idx];
+            let clean_gate = &mut self.clean_gates[ch_idx];
             let tables = &self.lookup_tables;
 
             let channel_samples = buffer.as_slice();
 
             for s in 0..num_samples {
-                let dry_in = channel_samples[ch][s];
+                let raw_sample = channel_samples[ch][s];
 
-                // Oversampled non-linear physical processing
-                let wet_raw = oversampler.process_sample(dry_in, |sub_sample| {
+                // 1. Input Gain & PAD stage
+                let input_signal = raw_sample * input_preamp_gain;
+
+                // 2. Split into Dry (Clean) and Wet (Plasma Driver) paths
+                let mut dry_signal = if clean_dirty_blend {
+                    // Overdrive gainstage for dirty blend mode (manual p. 16)
+                    (input_signal * 2.2).tanh()
+                } else {
+                    input_signal
+                };
+                let mut wet_signal = input_signal;
+
+                // 3. Optical Sustain compressor (manual p. 9)
+                wet_signal = sustain.process(wet_signal, sustain_enabled, voltage_val);
+
+                // 4. Tremolo & Audio-Rate Ring Modulator (manual p. 10 & 20)
+                let (wet_mod, dry_mod) = tremolo.process_sample(
+                    input_signal,
+                    tremolo_enabled,
+                    tremolo_rate,
+                    tremolo_depth,
+                    tremolo_dynamic,
+                );
+                wet_signal *= wet_mod;
+                dry_signal *= dry_mod;
+
+                // 5. Oversaturate Octave-Up Rectifier (manual p. 9 & 24)
+                wet_signal = oversaturate.process(wet_signal, oversaturate_enabled, voltage_val);
+
+                // 6. High-Voltage Physical Xenon Discharge Simulation (Oversampled)
+                let wet_raw = oversampler.process_sample(wet_signal, |sub_sample| {
                     engine.process_sample(sub_sample, &prep_params, tables)
                 });
 
-                // Post-distortion 3-band tone stack
-                let wet_eq = eq.process(wet_raw);
+                // 7. Clean Gate (manual p. 9)
+                let is_plasma_active = engine.state() != DischargeState::Idle;
+                let arc_intensity = (engine.diagnostics().arc_current_ma * 0.05).clamp(0.0, 1.0);
+                dry_signal = clean_gate.process(
+                    dry_signal,
+                    clean_gate_enabled,
+                    is_plasma_active,
+                    arc_intensity,
+                );
 
-                // Mix & Master Gain
-                let out = (dry_in * dry_mix + wet_eq * wet_mix) * master_gain;
+                // 8. 3-Band Baxandall Equalizer (manual p. 8 & 20)
+                let wet_shaped = wet_eq.process(wet_raw);
+                let dry_shaped = if clean_eq_enabled {
+                    dry_eq.process(dry_signal)
+                } else {
+                    dry_signal
+                };
+
+                // 9. Blend (Dry/Wet) & Master Volume
+                let out = (dry_shaped * dry_mix + wet_shaped * wet_mix) * master_gain;
                 channel_samples[ch][s] = out;
 
                 let abs_out = out.abs();
@@ -241,14 +349,14 @@ impl Plugin for PlasmaRack {
                     block_peak = abs_out;
                 }
 
-                // Push primary channel to scope circular buffer
+                // Scope telemetry sample push
                 if ch == 0 && (s % 4 == 0) {
                     self.telemetry.push_scope_sample(out);
                 }
             }
         }
 
-        // Update UI telemetry from primary physics engine
+        // Update telemetry
         let diag = self.physics_engines[0].diagnostics();
         self.telemetry.update_audio(
             diag.voltage_kv,

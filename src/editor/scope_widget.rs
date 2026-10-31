@@ -104,13 +104,13 @@ pub fn draw_scope_screen(
 /// Renders the 4 status LED annunciators at an exact position.
 pub fn draw_state_annunciators_at(ui: &mut Ui, start_pos: nih_plug_egui::egui::Pos2, state: u32) {
     let states = [
-        ("IDLE", 0, Color32::from_rgb(180, 120, 30)),
-        ("TOWNSEND", 1, Color32::from_rgb(170, 70, 255)),
-        ("STREAMER", 2, Color32::from_rgb(40, 200, 255)),
-        ("ARC DISCHARGE", 3, Color32::from_rgb(255, 255, 255)),
+        ("IDLE", 0, Color32::from_rgb(255, 170, 30)),
+        ("TOWNSEND", 1, Color32::from_rgb(180, 85, 255)),
+        ("STREAMER", 2, Color32::from_rgb(0, 225, 255)),
+        ("ARC ACTIVE", 3, Color32::from_rgb(220, 160, 255)),
     ];
 
-    let pill_w = 72.0;
+    let pill_w = 78.0;
     let pill_h = 20.0;
     let spacing = 6.0;
 
@@ -121,28 +121,59 @@ pub fn draw_state_annunciators_at(ui: &mut Ui, start_pos: nih_plug_egui::egui::P
         let painter = ui.painter_at(rect);
 
         let is_active = state == idx;
-        let (bg_color, text_color, border_stroke) = if is_active {
-            (
-                active_color,
-                Color32::from_rgb(10, 10, 15),
-                Stroke::new(1.0f32, Color32::WHITE),
-            )
+        let bg_color = if is_active {
+            Color32::from_rgb(26, 22, 34)
         } else {
-            (
-                Color32::from_rgb(18, 20, 25),
-                Color32::from_rgb(95, 100, 115),
-                Stroke::new(1.0f32, Color32::from_rgb(32, 36, 44)),
-            )
+            Color32::from_rgb(16, 18, 22)
+        };
+        let border_stroke = if is_active {
+            Stroke::new(1.0f32, active_color)
+        } else {
+            Stroke::new(1.0f32, Color32::from_rgb(34, 38, 48))
         };
 
         painter.rect_filled(rect, CornerRadius::same(3), bg_color);
         painter.rect_stroke(rect, CornerRadius::same(3), border_stroke, StrokeKind::Inside);
 
+        // Hardware LED jewel indicator on the left
+        let dot_pos = pos2(rect.min.x + 9.0, rect.center().y);
+        let dot_r = 3.0;
+        if is_active {
+            // Radial glow
+            painter.circle_filled(
+                dot_pos,
+                dot_r + 2.5,
+                Color32::from_rgba_premultiplied(
+                    (active_color.r() as f32 * 0.4) as u8,
+                    (active_color.g() as f32 * 0.4) as u8,
+                    (active_color.b() as f32 * 0.4) as u8,
+                    70,
+                ),
+            );
+            // Core
+            painter.circle_filled(dot_pos, dot_r, active_color);
+            // Specular highlight
+            painter.circle_filled(pos2(dot_pos.x - 0.7, dot_pos.y - 0.7), 1.0, Color32::WHITE);
+        } else {
+            painter.circle_filled(dot_pos, dot_r, Color32::from_rgb(28, 30, 38));
+            painter.circle_stroke(
+                dot_pos,
+                dot_r,
+                Stroke::new(1.0f32, Color32::from_rgb(42, 46, 56)),
+            );
+        }
+
+        let text_color = if is_active {
+            Color32::from_rgb(240, 244, 252)
+        } else {
+            Color32::from_rgb(95, 102, 115)
+        };
+
         painter.text(
-            rect.center(),
+            pos2(rect.min.x + 14.0 + (rect.width() - 14.0) * 0.5, rect.center().y),
             nih_plug_egui::egui::Align2::CENTER_CENTER,
             name,
-            nih_plug_egui::egui::FontId::proportional(8.0),
+            nih_plug_egui::egui::FontId::monospace(8.0),
             text_color,
         );
     }
@@ -154,39 +185,60 @@ pub fn draw_state_annunciators(ui: &mut Ui, state: u32) {
         ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
 
         let states = [
-            ("IDLE", 0, Color32::from_rgb(180, 120, 30)),
-            ("TOWNSEND", 1, Color32::from_rgb(170, 70, 255)),
-            ("STREAMER", 2, Color32::from_rgb(40, 200, 255)),
-            ("ARC DISCHARGE", 3, Color32::from_rgb(255, 255, 255)),
+            ("IDLE", 0, Color32::from_rgb(255, 170, 30)),
+            ("TOWNSEND", 1, Color32::from_rgb(180, 85, 255)),
+            ("STREAMER", 2, Color32::from_rgb(0, 225, 255)),
+            ("ARC ACTIVE", 3, Color32::from_rgb(220, 160, 255)),
         ];
 
         for (name, idx, active_color) in states {
             let is_active = state == idx;
-            let (bg_color, text_color, border_stroke) = if is_active {
-                (
-                    active_color,
-                    Color32::from_rgb(10, 10, 15),
-                    Stroke::new(1.0f32, Color32::WHITE),
-                )
-            } else {
-                (
-                    Color32::from_rgb(18, 20, 25),
-                    Color32::from_rgb(95, 100, 115),
-                    Stroke::new(1.0f32, Color32::from_rgb(32, 36, 44)),
-                )
-            };
-
-            let (rect, _) = ui.allocate_exact_size(vec2(72.0, 18.0), Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(vec2(76.0, 18.0), Sense::hover());
             let painter = ui.painter_at(rect);
+
+            let bg_color = if is_active {
+                Color32::from_rgb(26, 22, 34)
+            } else {
+                Color32::from_rgb(16, 18, 22)
+            };
+            let border_stroke = if is_active {
+                Stroke::new(1.0f32, active_color)
+            } else {
+                Stroke::new(1.0f32, Color32::from_rgb(34, 38, 48))
+            };
 
             painter.rect_filled(rect, CornerRadius::same(3), bg_color);
             painter.rect_stroke(rect, CornerRadius::same(3), border_stroke, StrokeKind::Inside);
 
+            let dot_pos = pos2(rect.min.x + 9.0, rect.center().y);
+            let dot_r = 3.0;
+            if is_active {
+                painter.circle_filled(
+                    dot_pos,
+                    dot_r + 2.0,
+                    Color32::from_rgba_premultiplied(
+                        (active_color.r() as f32 * 0.4) as u8,
+                        (active_color.g() as f32 * 0.4) as u8,
+                        (active_color.b() as f32 * 0.4) as u8,
+                        70,
+                    ),
+                );
+                painter.circle_filled(dot_pos, dot_r, active_color);
+            } else {
+                painter.circle_filled(dot_pos, dot_r, Color32::from_rgb(28, 30, 38));
+            }
+
+            let text_color = if is_active {
+                Color32::from_rgb(240, 244, 252)
+            } else {
+                Color32::from_rgb(95, 102, 115)
+            };
+
             painter.text(
-                rect.center(),
+                pos2(rect.min.x + 14.0 + (rect.width() - 14.0) * 0.5, rect.center().y),
                 nih_plug_egui::egui::Align2::CENTER_CENTER,
                 name,
-                nih_plug_egui::egui::FontId::proportional(8.0),
+                nih_plug_egui::egui::FontId::monospace(8.0),
                 text_color,
             );
         }

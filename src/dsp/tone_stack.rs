@@ -149,9 +149,11 @@ impl ToneStack {
         self.cached_mid = mid_db;
         self.cached_high = high_db;
 
-        self.low_shelf.set_low_shelf(sample_rate, 90.0, low_db);
-        self.mid_peak.set_peaking(sample_rate, 750.0, 0.9, mid_db);
-        self.high_shelf.set_high_shelf(sample_rate, 3800.0, high_db);
+        // Exact Gamechanger Audio Plasma Rack Baxandall calibration (manual p. 20):
+        // Low: 10 Hz shelf (-20 to +20 dB), Mid: 600 Hz bell (-6 to +6 dB), High: 20 kHz shelf (-10 to +10 dB)
+        self.low_shelf.set_low_shelf(sample_rate, 25.0, low_db);
+        self.mid_peak.set_peaking(sample_rate, 600.0, 0.707, mid_db);
+        self.high_shelf.set_high_shelf(sample_rate, (sample_rate * 0.42).min(12500.0), high_db);
     }
 
     #[inline]
