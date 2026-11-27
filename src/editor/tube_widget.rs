@@ -1,10 +1,13 @@
-//! Photorealistic Xenon Gas Discharge Tube widget with authentic high-voltage plasma rendering.
+//! Xenon discharge tube window: the only saturated surface on the faceplate.
 
 use nih_plug_egui::egui::{
-    pos2, vec2, Color32, CornerRadius, Painter, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
+    pos2, vec2, Color32, CornerRadius, FontId, Painter, Pos2, Rect, Response, Sense, Shape, Stroke,
+    StrokeKind, Ui,
 };
 
-/// Renders the central high-voltage xenon gas discharge tube.
+use super::theme;
+
+/// Renders the high-voltage xenon tube inside its recessed window.
 pub fn draw_plasma_tube(
     ui: &mut Ui,
     rect: Rect,
@@ -17,87 +20,84 @@ pub fn draw_plasma_tube(
     let response = ui.allocate_rect(rect, Sense::hover());
     let painter = ui.painter_at(rect);
 
-    // 1. Outer tube housing recess (dark gunmetal frame)
-    painter.rect_filled(
-        rect,
-        CornerRadius::same(6),
-        Color32::from_rgb(11, 13, 16),
-    );
+    painter.rect_filled(rect, CornerRadius::same(6), theme::CHASSIS_DEEP);
     painter.rect_stroke(
         rect,
         CornerRadius::same(6),
-        Stroke::new(1.0f32, Color32::from_rgb(34, 38, 48)),
+        Stroke::new(1.0f32, theme::HAIRLINE),
         StrokeKind::Inside,
     );
 
-    // 2. Metallic end-caps (Electrodes mounts)
-    let cap_w = 26.0;
-    let left_cap = Rect::from_min_size(
-        rect.min,
-        vec2(cap_w, rect.height()),
-    );
-    let right_cap = Rect::from_min_size(
-        pos2(rect.max.x - cap_w, rect.min.y),
-        vec2(cap_w, rect.height()),
+    let window = rect.shrink(7.0);
+    painter.rect_filled(window, CornerRadius::same(4), Color32::from_rgb(4, 5, 8));
+    painter.rect_stroke(
+        window,
+        CornerRadius::same(4),
+        Stroke::new(1.0f32, Color32::from_rgb(24, 28, 34)),
+        StrokeKind::Inside,
     );
 
-    for (cap_rect, is_cathode) in [(left_cap, true), (right_cap, false)] {
-        painter.rect_filled(
-            cap_rect,
-            CornerRadius::same(4),
-            Color32::from_rgb(38, 42, 50),
-        );
+    let cap_width = 18.0;
+    let left_cap = Rect::from_min_size(window.min, vec2(cap_width, window.height()));
+    let right_cap = Rect::from_min_size(
+        pos2(window.max.x - cap_width, window.min.y),
+        vec2(cap_width, window.height()),
+    );
+
+    for cap in [left_cap, right_cap] {
+        painter.rect_filled(cap, CornerRadius::same(2), Color32::from_rgb(25, 29, 34));
         painter.rect_stroke(
-            cap_rect,
-            CornerRadius::same(4),
-            Stroke::new(1.0f32, Color32::from_rgb(60, 65, 78)),
+            cap,
+            CornerRadius::same(2),
+            Stroke::new(1.0f32, theme::HAIRLINE),
             StrokeKind::Inside,
         );
-
-        let label = if is_cathode { "[-]" } else { "[+]" };
-        painter.text(
-            cap_rect.center(),
-            nih_plug_egui::egui::Align2::CENTER_CENTER,
-            label,
-            nih_plug_egui::egui::FontId::monospace(9.0),
-            Color32::from_rgb(130, 136, 150),
+        painter.line_segment(
+            [
+                pos2(cap.center().x, cap.min.y + 10.0),
+                pos2(cap.center().x, cap.max.y - 10.0),
+            ],
+            Stroke::new(1.0f32, Color32::from_rgb(14, 16, 19)),
+        );
+        painter.line_segment(
+            [
+                pos2(cap.center().x + 2.0, cap.min.y + 8.0),
+                pos2(cap.center().x + 2.0, cap.max.y - 8.0),
+            ],
+            Stroke::new(1.0f32, Color32::from_rgba_unmultiplied(210, 222, 240, 18)),
         );
     }
 
-    // 3. Glass tube inner chamber
-    let tube_rect = Rect::from_min_max(
-        pos2(left_cap.max.x, rect.min.y + 4.0),
-        pos2(right_cap.min.x, rect.max.y - 4.0),
+    let glass = Rect::from_min_max(
+        pos2(left_cap.max.x, window.min.y),
+        pos2(right_cap.min.x, window.max.y),
     );
+    painter.rect_filled(glass, CornerRadius::same(2), Color32::from_rgb(5, 6, 12));
 
-    // Deep vacuum xenon black/indigo chamber background
-    painter.rect_filled(
-        tube_rect,
-        CornerRadius::same(3),
-        Color32::from_rgb(7, 7, 14),
-    );
+    let center_y = glass.center().y;
+    let rod_length = 26.0;
+    let left_tip = pos2(glass.min.x + rod_length, center_y);
+    let right_tip = pos2(glass.max.x - rod_length, center_y);
 
-    // Tungsten electrode tips
-    let rod_len = 14.0;
-    let center_y = tube_rect.center().y;
-    let left_tip = pos2(tube_rect.min.x + rod_len, center_y);
-    let right_tip = pos2(tube_rect.max.x - rod_len, center_y);
+    for (outer, inner) in [
+        (pos2(glass.min.x, center_y), left_tip),
+        (pos2(glass.max.x, center_y), right_tip),
+    ] {
+        painter.line_segment(
+            [outer, inner],
+            Stroke::new(6.0f32, Color32::from_rgba_unmultiplied(150, 160, 178, 32)),
+        );
+        painter.line_segment(
+            [outer, inner],
+            Stroke::new(2.2f32, Color32::from_rgb(154, 162, 176)),
+        );
+    }
 
-    painter.line_segment(
-        [pos2(tube_rect.min.x, center_y), left_tip],
-        Stroke::new(3.0f32, Color32::from_rgb(170, 175, 190)),
-    );
-    painter.line_segment(
-        [pos2(tube_rect.max.x, center_y), right_tip],
-        Stroke::new(3.0f32, Color32::from_rgb(170, 175, 190)),
-    );
-
-    // 4. Render physical plasma discharge (NO solid purple discs!)
     render_discharge_arc(
         &painter,
         left_tip,
         right_tip,
-        tube_rect,
+        glass,
         state,
         voltage_kv,
         arc_current_ma,
@@ -105,39 +105,39 @@ pub fn draw_plasma_tube(
         time_sec,
     );
 
-    // 5. Glass reflections (top specular edge and bottom shadow)
-    let glass_top = Rect::from_min_size(
-        pos2(tube_rect.min.x + 2.0, tube_rect.min.y + 1.0),
-        vec2(tube_rect.width() - 4.0, 2.0),
+    painter.line_segment(
+        [
+            pos2(glass.min.x + 2.0, glass.min.y + 1.0),
+            pos2(glass.max.x - 2.0, glass.min.y + 1.0),
+        ],
+        Stroke::new(1.0f32, Color32::from_rgba_unmultiplied(214, 230, 250, 26)),
     );
-    painter.rect_filled(
-        glass_top,
-        CornerRadius::same(1),
-        Color32::from_rgba_premultiplied(220, 235, 255, 35),
-    );
-
-    let glass_bottom = Rect::from_min_size(
-        pos2(tube_rect.min.x + 2.0, tube_rect.max.y - 3.0),
-        vec2(tube_rect.width() - 4.0, 2.0),
-    );
-    painter.rect_filled(
-        glass_bottom,
-        CornerRadius::same(1),
-        Color32::from_rgba_premultiplied(2, 3, 6, 70),
+    painter.line_segment(
+        [
+            pos2(glass.min.x + 2.0, glass.max.y - 1.0),
+            pos2(glass.max.x - 2.0, glass.max.y - 1.0),
+        ],
+        Stroke::new(1.0f32, Color32::from_rgb(2, 3, 5)),
     );
 
-    // Glass tube contour stroke
-    painter.rect_stroke(
-        tube_rect,
-        CornerRadius::same(3),
-        Stroke::new(1.0f32, Color32::from_rgba_premultiplied(100, 120, 160, 50)),
-        StrokeKind::Inside,
+    painter.text(
+        pos2(glass.min.x + 8.0, glass.max.y - 5.0),
+        nih_plug_egui::egui::Align2::LEFT_BOTTOM,
+        "Xenon",
+        FontId::monospace(7.5),
+        Color32::from_rgb(93, 102, 117),
+    );
+    painter.text(
+        pos2(glass.max.x - 8.0, glass.max.y - 5.0),
+        nih_plug_egui::egui::Align2::RIGHT_BOTTOM,
+        "5.5 kV max",
+        FontId::monospace(7.5),
+        Color32::from_rgb(93, 102, 117),
     );
 
     response
 }
 
-/// Renders the electric plasma arc according to physics discharge state.
 fn render_discharge_arc(
     painter: &Painter,
     start: Pos2,
@@ -150,130 +150,155 @@ fn render_discharge_arc(
     time_sec: f32,
 ) {
     let energy = (voltage_kv / 5.5).clamp(0.0, 1.0) * 0.5 + (peak * 2.0).clamp(0.0, 1.0) * 0.5;
+    let center = pos2((start.x + end.x) * 0.5, bounds.center().y);
+
+    for tip in [start, end] {
+        let halo = 4.0 + energy * 4.0;
+        for (scale, alpha) in [(2.4f32, 10u8), (1.5, 20), (0.8, 46)] {
+            painter.circle_filled(
+                tip,
+                halo * scale,
+                Color32::from_rgba_unmultiplied(160, 130, 255, alpha),
+            );
+        }
+    }
 
     match state {
         0 => {
-            // IDLE: Soft cathode glow at left electrode + occasional micro-spark
-            let glow_r = 5.0 + energy * 4.0;
-            painter.circle_filled(
-                start,
-                glow_r,
-                Color32::from_rgba_premultiplied(120, 70, 230, 30),
-            );
-
             if ((time_sec * 31.0).sin() > 0.90) && energy > 0.15 {
-                draw_spark(painter, start, end, 10, 3.0, Color32::from_rgba_premultiplied(130, 90, 240, 50), 1.0, time_sec);
+                draw_spark(
+                    painter,
+                    &spark_points(start, end, 12, 3.0, time_sec),
+                    Stroke::new(1.0f32, Color32::from_rgba_unmultiplied(170, 130, 255, 90)),
+                );
             }
         }
         1 => {
-            // TOWNSEND: Diffuse violet gas ionization channel
-            let channel_h = 16.0 + energy * 12.0;
-            let aura_rect = Rect::from_min_max(
-                pos2(start.x, bounds.center().y - channel_h * 0.5),
-                pos2(end.x, bounds.center().y + channel_h * 0.5),
+            let channel_h = (30.0 + energy * 20.0).min(bounds.height() - 12.0);
+            draw_haze(
+                painter,
+                center,
+                (end.x - start.x) * 0.5,
+                channel_h * 0.5,
+                Color32::from_rgba_unmultiplied(138, 92, 255, 22),
             );
-            painter.rect_filled(
-                aura_rect,
-                CornerRadius::same(8),
-                Color32::from_rgba_premultiplied(120, 50, 220, 25),
+            draw_spark(
+                painter,
+                &spark_points(start, end, 16, 6.0, time_sec),
+                Stroke::new(1.6f32, Color32::from_rgba_unmultiplied(176, 132, 255, 150)),
             );
-
-            // Subtle ionization spark
-            draw_spark(painter, start, end, 14, 6.0, Color32::from_rgba_premultiplied(150, 90, 255, 120), 1.2, time_sec);
         }
         2 => {
-            // STREAMER: Branching streamers leaping across gap
-            let channel_h = 24.0;
-            let aura_rect = Rect::from_min_max(
-                pos2(start.x, bounds.center().y - channel_h * 0.5),
-                pos2(end.x, bounds.center().y + channel_h * 0.5),
+            draw_haze(
+                painter,
+                center,
+                (end.x - start.x) * 0.5,
+                36.0,
+                Color32::from_rgba_unmultiplied(120, 84, 240, 26),
             );
-            painter.rect_filled(
-                aura_rect,
-                CornerRadius::same(10),
-                Color32::from_rgba_premultiplied(100, 60, 240, 35),
+            draw_haze(
+                painter,
+                center,
+                (end.x - start.x) * 0.45,
+                12.0,
+                Color32::from_rgba_unmultiplied(126, 222, 255, 20),
             );
-
-            // Cyan and violet streamer filaments
-            draw_spark(painter, start, end, 18, 10.0, Color32::from_rgba_premultiplied(140, 80, 255, 180), 2.2, time_sec);
-            draw_spark(painter, start, end, 18, 8.0, Color32::from_rgba_premultiplied(80, 220, 255, 210), 1.2, time_sec * 1.5);
+            draw_spark(
+                painter,
+                &spark_points(start, end, 18, 10.0, time_sec),
+                Stroke::new(1.8f32, Color32::from_rgba_unmultiplied(150, 100, 255, 170)),
+            );
+            draw_spark(
+                painter,
+                &spark_points(start, end, 18, 8.0, time_sec * 1.5),
+                Stroke::new(1.1f32, Color32::from_rgba_unmultiplied(126, 222, 255, 200)),
+            );
         }
         _ => {
-            // ARC: Continuous high-voltage xenon electric arc!
-            let jitter_amp = (6.0 + (1.0 - (current_ma / 20.0).clamp(0.0, 1.0)) * 8.0).clamp(4.0, 14.0);
+            let current = (current_ma / 20.0).clamp(0.0, 1.0);
+            let jitter = (9.0 + (1.0 - current) * 9.0).clamp(7.0, 18.0);
+            let channel_h = (52.0 + energy * 26.0).min(bounds.height() - 12.0);
 
-            // Layer 1: Soft diffuse xenon emission channel along the tube
-            let aura_h = (28.0 + energy * 14.0).min(bounds.height() - 8.0);
-            let aura_rect = Rect::from_min_max(
-                pos2(start.x - 4.0, bounds.center().y - aura_h * 0.5),
-                pos2(end.x + 4.0, bounds.center().y + aura_h * 0.5),
+            draw_haze(
+                painter,
+                center,
+                (end.x - start.x) * 0.5,
+                channel_h * 0.5,
+                Color32::from_rgba_unmultiplied(116, 62, 236, 22),
             );
-            painter.rect_filled(
-                aura_rect,
-                CornerRadius::same(12),
-                Color32::from_rgba_premultiplied(110, 45, 230, 35),
+            draw_haze(
+                painter,
+                center,
+                (end.x - start.x) * 0.46,
+                14.0 + energy * 6.0,
+                Color32::from_rgba_unmultiplied(126, 222, 255, 24),
             );
 
-            // Layer 2: Wide electric violet sheath
+            let path = spark_points(start, end, 22, jitter, time_sec * 2.2);
             draw_spark(
                 painter,
-                start,
-                end,
-                22,
-                jitter_amp * 1.3,
-                Color32::from_rgba_premultiplied(150, 70, 255, 120),
-                5.0,
-                time_sec * 2.2,
+                &path,
+                Stroke::new(7.0f32, Color32::from_rgba_unmultiplied(140, 84, 255, 80)),
             );
-
-            // Layer 3: Intense electric cyan / neon blue arc sheath
             draw_spark(
                 painter,
-                start,
-                end,
-                22,
-                jitter_amp,
-                Color32::from_rgba_premultiplied(70, 225, 255, 220),
-                2.5,
-                time_sec * 3.1,
+                &path,
+                Stroke::new(3.2f32, Color32::from_rgba_unmultiplied(126, 222, 255, 215)),
             );
-
-            // Layer 4: Searing white-hot plasma core filament
             draw_spark(
                 painter,
-                start,
-                end,
-                22,
-                jitter_amp * 0.7,
-                Color32::from_rgba_premultiplied(255, 255, 255, 255),
-                1.2,
-                time_sec * 3.1,
+                &path,
+                Stroke::new(1.3f32, Color32::from_rgba_unmultiplied(246, 250, 255, 255)),
             );
 
-            // Layer 5: Occasional micro-branching spark
             if (time_sec * 16.0).sin() > 0.3 {
                 let mid_x = start.x + (end.x - start.x) * 0.45;
-                let sub_p = pos2(mid_x, start.y + 10.0 * (time_sec * 22.0).cos());
-                draw_spark(painter, start, sub_p, 8, 4.0, Color32::from_rgba_premultiplied(120, 180, 255, 140), 1.0, time_sec * 4.0);
+                let branch_end = pos2(mid_x, start.y + 14.0 * (time_sec * 22.0).cos());
+                draw_spark(
+                    painter,
+                    &spark_points(start, branch_end, 8, 5.0, time_sec * 4.0),
+                    Stroke::new(1.2f32, Color32::from_rgba_unmultiplied(140, 190, 255, 150)),
+                );
             }
         }
     }
 }
 
-/// Draws a procedural jagged electric spark line segment between two points.
-fn draw_spark(
-    painter: &Painter,
+/// Stacked ellipses approximate the diffuse gas glow without a flat banner.
+fn draw_haze(painter: &Painter, center: Pos2, half_width: f32, half_height: f32, color: Color32) {
+    for (width_scale, height_scale, alpha_scale) in [
+        (1.0f32, 1.0f32, 1.0f32),
+        (0.8, 0.76, 1.5),
+        (0.56, 0.5, 2.0),
+        (0.3, 0.26, 2.6),
+    ] {
+        painter.add(Shape::ellipse_filled(
+            center,
+            vec2(half_width * width_scale, half_height * height_scale),
+            Color32::from_rgba_unmultiplied(
+                color.r(),
+                color.g(),
+                color.b(),
+                ((color.a() as f32) * alpha_scale).min(255.0) as u8,
+            ),
+        ));
+    }
+}
+
+fn draw_spark(painter: &Painter, points: &[Pos2], stroke: Stroke) {
+    painter.add(Shape::line(points.to_vec(), stroke));
+}
+
+/// Builds a coherent jagged filament so every glow layer follows the same path.
+fn spark_points(
     p0: Pos2,
     p1: Pos2,
     segments: usize,
     max_displacement: f32,
-    color: Color32,
-    stroke_width: f32,
     seed: f32,
-) {
+) -> Vec<Pos2> {
     if segments < 2 {
-        painter.line_segment([p0, p1], Stroke::new(stroke_width, color));
-        return;
+        return vec![p0, p1];
     }
 
     let mut points = Vec::with_capacity(segments + 1);
@@ -284,21 +309,14 @@ fn draw_spark(
 
     for i in 1..segments {
         let frac = i as f32 / segments as f32;
-        let base_x = p0.x + dx * i as f32;
-        let base_y = p0.y + dy * i as f32;
-
-        let env = (1.0 - (frac * 2.0 - 1.0).abs()).max(0.0);
-
+        let envelope = (1.0 - (frac * 2.0 - 1.0).abs()).max(0.0);
         let jitter = ((seed * 17.13 + i as f32 * 4.31).sin()
             + (seed * 31.71 - i as f32 * 2.17).cos() * 0.5)
             * max_displacement
-            * env;
+            * envelope;
 
-        points.push(pos2(base_x, base_y + jitter));
+        points.push(pos2(p0.x + dx * i as f32, p0.y + dy * i as f32 + jitter));
     }
     points.push(p1);
-
-    for i in 0..points.len() - 1 {
-        painter.line_segment([points[i], points[i + 1]], Stroke::new(stroke_width, color));
-    }
+    points
 }

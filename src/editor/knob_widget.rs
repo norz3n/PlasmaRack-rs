@@ -1,219 +1,147 @@
-//! Custom industrial rotary knob widget with brushed metal cap and illuminated angle track.
+//! Instrument-style rotary knob with a silkscreened legend and value readout.
 
 use nih_plug::prelude::{FloatParam, Param, ParamSetter};
-use nih_plug_egui::egui::{
-    pos2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui,
-};
+use nih_plug_egui::egui::{pos2, CursorIcon, FontId, Painter, Pos2, Rect, Sense, Stroke, Ui};
 
-/// Draws an industrial rotary knob perfectly contained within the given rectangular slot.
+use super::theme;
+
+const START_ANGLE_DEG: f32 = 135.0;
+const ARC_SWEEP_DEG: f32 = 270.0;
+
+/// Draws a rotary knob centred in the given slot, with its label and value below.
 pub fn draw_knob_in_rect(
     ui: &mut Ui,
     rect: Rect,
     setter: &ParamSetter,
     param: &FloatParam,
     label: &str,
-    accent_color: Color32,
 ) {
     let response = ui.allocate_rect(rect, Sense::click_and_drag());
+    let shift_held = ui.input(|i| i.modifiers.shift);
+    let drag_speed = if shift_held { 0.001 } else { 0.004 };
 
-    // Handle mouse drag interaction
     if response.dragged() {
         let delta = -response.drag_delta().y + response.drag_delta().x;
-        let speed = if ui.input(|i| i.modifiers.shift) {
-            0.001
-        } else {
-            0.004
-        };
-        let current_normalized = param.unmodulated_normalized_value();
-        let new_normalized = (current_normalized + delta * speed).clamp(0.0, 1.0);
-        setter.set_parameter_normalized(param, new_normalized);
+        let current = param.unmodulated_normalized_value();
+        setter.set_parameter_normalized(param, (current + delta * drag_speed).clamp(0.0, 1.0));
     }
 
-    // Double-click to reset to default
     if response.double_clicked() {
         setter.set_parameter_normalized(param, param.default_normalized_value());
     }
 
     let normalized = param.unmodulated_normalized_value();
+    let value_text = param.normalized_value_to_string(normalized, true);
+    let hovered = response.hovered();
     let painter = ui.painter_at(rect);
 
-    // Compute dial dimensions: reserve ~34px at bottom for label + value
-    let dial_size = (rect.width() - 14.0).min(rect.height() - 34.0).clamp(28.0, 50.0);
-    let radius = dial_size * 0.5 - 2.0;
-    let knob_center = pos2(rect.center().x, rect.min.y + dial_size * 0.5 + 4.0);
+    let dial = (rect.width() - 12.0)
+        .min(rect.height() - 30.0)
+        .clamp(28.0, 50.0);
+    let radius = dial * 0.5 - 1.0;
 
-    // Rotary angle range: 240 degrees (from 135 deg to 405 deg)
-    let start_angle = 135.0f32.to_radians();
-    let end_angle = 405.0f32.to_radians();
+    // The value arc sits 3.5 px outside the dial, and the label block needs
+    // 28 px below the dial centre. Reserve both so nothing is clipped by the slot.
+    let arc_overhang = 3.5;
+    let above = dial * 0.5 + arc_overhang;
+    let below = radius + 28.0;
+    let content_height = above + below;
+    let offset = ((rect.height() - content_height) * 0.5).max(1.0);
+    let center = pos2(rect.center().x, rect.min.y + offset + above);
+
+    let start_angle = START_ANGLE_DEG.to_radians();
+    let end_angle = (START_ANGLE_DEG + ARC_SWEEP_DEG).to_radians();
     let current_angle = start_angle + normalized * (end_angle - start_angle);
 
-    // 1. Outer track background arc
-    let track_radius = radius + 2.5;
+    let track_radius = radius + 3.5;
     draw_arc(
         &painter,
-        knob_center,
+        center,
         track_radius,
         start_angle,
         end_angle,
-        Stroke::new(2.0f32, Color32::from_rgb(30, 33, 42)),
+        Stroke::new(1.5f32, theme::HAIRLINE_STRONG),
     );
-
-    // 2. Illuminated value arc
     draw_arc(
         &painter,
-        knob_center,
+        center,
         track_radius,
         start_angle,
         current_angle,
-        Stroke::new(2.2f32, accent_color),
+        Stroke::new(2.0f32, theme::TEXT),
     );
 
-    // 3. Knob body (dark brushed metal)
-    painter.circle_filled(knob_center, radius, Color32::from_rgb(24, 27, 34));
+    painter.circle_filled(center, radius, theme::SURFACE);
     painter.circle_stroke(
-        knob_center,
+        center,
         radius,
-        Stroke::new(1.0f32, Color32::from_rgb(55, 60, 75)),
+        Stroke::new(
+            1.0f32,
+            if hovered {
+                theme::TEXT_MUTED
+            } else {
+                theme::HAIRLINE_STRONG
+            },
+        ),
     );
-
-    // Inner bevel ring
     painter.circle_stroke(
-        knob_center,
-        radius - 2.5,
-        Stroke::new(1.0f32, Color32::from_rgb(18, 20, 25)),
+        center,
+        radius - 3.0,
+        Stroke::new(1.0f32, theme::CHASSIS_DEEP),
     );
 
-    // 4. Pointer line
-    let pointer_r0 = radius * 0.35;
-    let pointer_r1 = radius * 0.85;
-    let cos_a = current_angle.cos();
-    let sin_a = current_angle.sin();
-    let p0 = pos2(knob_center.x + pointer_r0 * cos_a, knob_center.y + pointer_r0 * sin_a);
-    let p1 = pos2(knob_center.x + pointer_r1 * cos_a, knob_center.y + pointer_r1 * sin_a);
-    painter.line_segment([p0, p1], Stroke::new(2.0f32, Color32::WHITE));
+    let pointer_inner = radius * 0.38;
+    let pointer_outer = radius * 0.84;
+    painter.line_segment(
+        [
+            pos2(
+                center.x + pointer_inner * current_angle.cos(),
+                center.y + pointer_inner * current_angle.sin(),
+            ),
+            pos2(
+                center.x + pointer_outer * current_angle.cos(),
+                center.y + pointer_outer * current_angle.sin(),
+            ),
+        ],
+        Stroke::new(2.0f32, theme::TEXT),
+    );
 
-    // 5. Label text below dial
-    let label_y = knob_center.y + radius + 7.0;
+    let label_y = center.y + radius + 4.0;
     painter.text(
         pos2(rect.center().x, label_y),
         nih_plug_egui::egui::Align2::CENTER_TOP,
         label,
-        FontId::proportional(8.5),
-        Color32::from_rgb(160, 166, 182),
+        FontId::proportional(10.0),
+        theme::TEXT_SECONDARY,
     );
-
-    // 6. Formatted value text below label
-    let value_str = param.normalized_value_to_string(normalized, true);
-    let val_y = label_y + 12.0;
     painter.text(
-        pos2(rect.center().x, val_y),
+        pos2(rect.center().x, label_y + 12.0),
         nih_plug_egui::egui::Align2::CENTER_TOP,
-        value_str,
-        FontId::monospace(8.5),
-        accent_color,
+        value_text.clone(),
+        FontId::monospace(10.0),
+        theme::TEXT,
     );
+
+    response.on_hover_cursor(CursorIcon::ResizeVertical);
 }
 
-/// Draws a compact horizontal master knob (dial on left, label/value on right) for footers/bars.
-pub fn draw_compact_knob_in_rect(
-    ui: &mut Ui,
-    rect: Rect,
-    setter: &ParamSetter,
-    param: &FloatParam,
-    label: &str,
-    accent_color: Color32,
-) {
-    let response = ui.allocate_rect(rect, Sense::click_and_drag());
-
-    if response.dragged() {
-        let delta = -response.drag_delta().y + response.drag_delta().x;
-        let speed = if ui.input(|i| i.modifiers.shift) {
-            0.001
-        } else {
-            0.004
-        };
-        let current_normalized = param.unmodulated_normalized_value();
-        let new_normalized = (current_normalized + delta * speed).clamp(0.0, 1.0);
-        setter.set_parameter_normalized(param, new_normalized);
-    }
-
-    if response.double_clicked() {
-        setter.set_parameter_normalized(param, param.default_normalized_value());
-    }
-
-    let normalized = param.unmodulated_normalized_value();
-    let painter = ui.painter_at(rect);
-
-    // Dial on the left side of the slot
-    let knob_center = pos2(rect.min.x + 16.0, rect.center().y);
-    let radius = 10.0;
-
-    let start_angle = 135.0f32.to_radians();
-    let end_angle = 405.0f32.to_radians();
-    let current_angle = start_angle + normalized * (end_angle - start_angle);
-
-    let track_radius = radius + 2.0;
-    draw_arc(
-        &painter,
-        knob_center,
-        track_radius,
-        start_angle,
-        end_angle,
-        Stroke::new(1.8f32, Color32::from_rgb(30, 33, 42)),
-    );
-    draw_arc(
-        &painter,
-        knob_center,
-        track_radius,
-        start_angle,
-        current_angle,
-        Stroke::new(1.8f32, accent_color),
-    );
-
-    painter.circle_filled(knob_center, radius, Color32::from_rgb(24, 27, 34));
-    painter.circle_stroke(
-        knob_center,
-        radius,
-        Stroke::new(1.0f32, Color32::from_rgb(55, 60, 75)),
-    );
-
-    let cos_a = current_angle.cos();
-    let sin_a = current_angle.sin();
-    let p0 = pos2(knob_center.x + radius * 0.35 * cos_a, knob_center.y + radius * 0.35 * sin_a);
-    let p1 = pos2(knob_center.x + radius * 0.85 * cos_a, knob_center.y + radius * 0.85 * sin_a);
-    painter.line_segment([p0, p1], Stroke::new(1.8f32, Color32::WHITE));
-
-    // Label and value on the right
-    let text_x = rect.min.x + 34.0;
-    painter.text(
-        pos2(text_x, rect.center().y - 6.0),
-        nih_plug_egui::egui::Align2::LEFT_CENTER,
-        label,
-        FontId::proportional(8.5),
-        Color32::from_rgb(160, 166, 182),
-    );
-
-    let value_str = param.normalized_value_to_string(normalized, true);
-    painter.text(
-        pos2(text_x, rect.center().y + 6.0),
-        nih_plug_egui::egui::Align2::LEFT_CENTER,
-        value_str,
-        FontId::monospace(8.5),
-        accent_color,
-    );
-}
-
-fn draw_arc(painter: &nih_plug_egui::egui::Painter, center: Pos2, radius: f32, start: f32, end: f32, stroke: Stroke) {
-    let steps = 28;
+fn draw_arc(painter: &Painter, center: Pos2, radius: f32, start: f32, end: f32, stroke: Stroke) {
+    let steps = 32;
     let delta = (end - start) / steps as f32;
     if delta.abs() < 1e-4 {
         return;
     }
 
-    let mut prev = pos2(center.x + radius * start.cos(), center.y + radius * start.sin());
+    let mut prev = pos2(
+        center.x + radius * start.cos(),
+        center.y + radius * start.sin(),
+    );
     for i in 1..=steps {
         let angle = start + delta * i as f32;
-        let next = pos2(center.x + radius * angle.cos(), center.y + radius * angle.sin());
+        let next = pos2(
+            center.x + radius * angle.cos(),
+            center.y + radius * angle.sin(),
+        );
         painter.line_segment([prev, next], stroke);
         prev = next;
     }
