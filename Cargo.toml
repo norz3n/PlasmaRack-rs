@@ -15,6 +15,12 @@ nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug.git" }
 fastrand = "2.1"
 atomic_float = "1.1"
 
+# nih_log 0.3.1 still pulls the unmaintained `atty` crate with an unaligned
+# read on Windows (GHSA-g98v-hv3f-hcfr). The shim implements the same API on
+# top of std::io::IsTerminal.
+[patch.crates-io]
+atty = { path = "vendor/atty" }
+
 [profile.release]
 opt-level = 3
 lto = "thin"

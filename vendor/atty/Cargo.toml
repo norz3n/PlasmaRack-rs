@@ -1,0 +1,10 @@
+[package]
+name = "atty"
+version = "0.2.15"
+edition = "2021"
+publish = false
+license = "MIT OR Apache-2.0"
+description = "Minimal std::io::IsTerminal replacement for the unmaintained atty crate"
+
+[lib]
+path = "src/lib.rs"
